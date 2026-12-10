@@ -1,7 +1,7 @@
 {
   "name": "x402-receipts",
   "version": "0.1.0",
-  "description": "Receipts and accounting for agent spending — enriched on-chain receipt lookups and ledger exports",
+  "description": "x402 paywalled receipts service: resolves Base transaction hashes and Solana signatures into signed receipts and exports the ledger as CSV and JSON, paid in USDC over x402",
   "type": "module",
   "license": "Apache-2.0",
   "author": "nirholas <nichxbt@gmail.com>",
@@ -12,6 +12,7 @@
   "homepage": "https://nirholas.github.io/x402-receipts/",
   "keywords": [
     "x402",
+    "http-402",
     "micropayments",
     "usdc",
     "solana",
@@ -21,7 +22,9 @@
     "receipts",
     "accounting",
     "bookkeeping",
-    "ledger"
+    "ledger",
+    "express",
+    "typescript"
   ],
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -41,7 +44,8 @@
     "dev": "tsx src/server.ts",
     "build": "tsc",
     "start": "node dist/server.js",
-    "client": "tsx examples/agent-client.ts"
+    "client": "tsx examples/agent-client.ts",
+    "test": "tsx --test tests/*.test.ts"
   },
   "dependencies": {
     "@solana/spl-token": "^0.4.15",
@@ -74,5 +78,8 @@
     "bigint-buffer": "$bigint-buffer",
     "ws@>=8.0.0 <8.23.0": "^8.23.1",
     "ws@>=7.0.0 <7.5.14": "^7.5.14"
+  },
+  "bugs": {
+    "url": "https://github.com/nirholas/x402-receipts/issues"
   }
 }

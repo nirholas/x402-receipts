@@ -1,20 +1,21 @@
 # x402-receipts
 
-> Receipts and accounting for agent spending: enriched on-chain receipt lookups and ledger exports
+> x402-receipts is a TypeScript Express service that resolves a Base transaction hash or a Solana transaction signature into an HMAC-signed receipt and exports the ledger of resolved receipts as CSV and JSON, paid per call in USDC over x402.
 
-x402-receipts is an open-source repository by nirholas, part of the three.ws ecosystem.
+GET /receipt/:tx costs $0.001 and GET /export costs $0.01. Chain reads use public keyless RPC. The default Base network is base-sepolia; the default Solana network is mainnet but its default fee payer is a devnet sponsor, so the Solana rail needs SOLANA_FEE_PAYER (or SOLANA_NETWORK=devnet) to settle. Apache-2.0.
 
 ## Docs
 
 - [README](https://github.com/nirholas/x402-receipts/blob/HEAD/README.md): install, usage and reference
-- [The problem](https://github.com/nirholas/x402-receipts/blob/HEAD/README.md#the-problem)
-- [Why x402 for this](https://github.com/nirholas/x402-receipts/blob/HEAD/README.md#why-x402-for-this)
 - [Quickstart](https://github.com/nirholas/x402-receipts/blob/HEAD/README.md#quickstart)
+- [Install](https://github.com/nirholas/x402-receipts/blob/HEAD/README.md#install)
 - [API](https://github.com/nirholas/x402-receipts/blob/HEAD/README.md#api)
 - [Two chains, one lookup](https://github.com/nirholas/x402-receipts/blob/HEAD/README.md#two-chains-one-lookup)
+- [Payment: what the defaults really do](https://github.com/nirholas/x402-receipts/blob/HEAD/README.md#payment-what-the-defaults-really-do)
+- [Configuration](https://github.com/nirholas/x402-receipts/blob/HEAD/README.md#configuration)
 - [Use it as a library](https://github.com/nirholas/x402-receipts/blob/HEAD/README.md#use-it-as-a-library)
-- [How x402 works here](https://github.com/nirholas/x402-receipts/blob/HEAD/README.md#how-x402-works-here)
-- [Real backend / API keys](https://github.com/nirholas/x402-receipts/blob/HEAD/README.md#real-backend-api-keys)
+- [FAQ](https://github.com/nirholas/x402-receipts/blob/HEAD/README.md#faq)
+- [For AI agents](https://github.com/nirholas/x402-receipts/blob/HEAD/README.md#for-ai-agents)
 - [AGENTS.md](https://github.com/nirholas/x402-receipts/blob/HEAD/AGENTS.md): guidance for coding agents
 - [Full text for LLMs](https://github.com/nirholas/x402-receipts/blob/HEAD/llms-full.txt): the README inlined
 

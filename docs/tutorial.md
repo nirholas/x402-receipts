@@ -13,7 +13,7 @@ npm install
 cp .env.example .env
 ```
 
-Node 18+. Nothing needs configuring: chain reads go through public keyless RPC, and both payment rails ship with the suite's public receive addresses.
+Node 22.20+ (or 24.5+). Nothing needs configuring: chain reads go through public keyless RPC, and both payment rails ship with the suite's public receive addresses.
 
 ## 2. Run it
 
@@ -195,6 +195,7 @@ await fs.writeFile("august.csv", toCsv(ledger.list({ since: "2026-08-01", until:
 ```bash
 NETWORK=base
 SOLANA_NETWORK=mainnet-beta
+SOLANA_FEE_PAYER=CjNFTjvBhbJJd2B5ePPMHRLx1ELZpa8dwQgGL727eKww   # PayAI's mainnet sponsor; re-read https://facilitator.payai.network/supported
 FACILITATOR_URL=https://facilitator.payai.network
 SOLANA_FACILITATOR_URL=https://facilitator.payai.network
 BASE_RPC_URL=https://base-mainnet.g.alchemy.com/v2/YOUR_KEY
