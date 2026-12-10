@@ -51,7 +51,7 @@ Resolve one transaction. **The identifier's shape picks the chain**: `0x` + 64 h
 
 `payer` / `payee` / `amount` are the **primary leg**: the largest recognised-token transfer. `transfers` carries everything, which is what you want for routed or multi-hop payments.
 
-Errors: **400** `UNRECOGNIZED_IDENTIFIER` (not a hash or a signature — pass `?network=`), **404** `TRANSACTION_NOT_FOUND` (unconfirmed, wrong network, or past the RPC's history window), **502** `RPC_ERROR`.
+Errors: **400** `UNRECOGNIZED_IDENTIFIER` (not a hash or a signature, or it does not match `?network=`) and **400** `INVALID_NETWORK` (both answered before the paywall, so nothing is charged), **404** `TRANSACTION_NOT_FOUND` (unconfirmed, wrong network, or past the RPC's history window), **502** `RPC_ERROR`.
 
 ### `GET /export` — $0.01
 
@@ -109,7 +109,7 @@ Body: `{ resource?, merchant?, label?, category?, … }` — merged into existin
 | status | body | when |
 |---|---|---|
 | 402 | `{ x402Version, error, accepts[] }` | No/invalid/unsupported payment |
-| 400 | `UNRECOGNIZED_IDENTIFIER` / `BAD_REQUEST` | Bad identifier, or `/verify` missing fields |
+| 400 | `UNRECOGNIZED_IDENTIFIER` / `INVALID_NETWORK` / `BAD_REQUEST` | Bad identifier or network (before the paywall, not charged), or `/verify` missing fields |
 | 401 | `UNAUTHORIZED` | `/annotate` without a valid `X-Admin-Key` |
 | 404 | `TRANSACTION_NOT_FOUND` / `RECEIPT_NOT_FOUND` | Chain doesn't have it / never resolved |
 | 500 | `no_payment_rail` | No valid payTo on either rail |

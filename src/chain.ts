@@ -104,6 +104,33 @@ export function detectRail(identifier: string): Rail {
   throw new UnrecognizedIdentifierError(identifier);
 }
 
+/** The four networks a lookup can be pinned to with `?network=`. */
+export const LOOKUP_NETWORKS = ["base", "base-sepolia", "solana", "solana-devnet"] as const;
+
+export class InvalidNetworkError extends Error {
+  constructor(public readonly network: string) {
+    super(`Unknown network "${network}". Expected one of: ${LOOKUP_NETWORKS.join(", ")}.`);
+    this.name = "InvalidNetworkError";
+  }
+}
+
+/**
+ * Cheap, offline check that a lookup can possibly succeed: the identifier has
+ * the shape of a Base hash or a Solana signature, the optional network is one of
+ * {@link LOOKUP_NETWORKS}, and the two agree. The server runs this BEFORE the
+ * x402 paywall so a malformed request is answered 400 without taking payment.
+ */
+export function validateLookup(identifier: string, network?: string): void {
+  if (network !== undefined && !(LOOKUP_NETWORKS as readonly string[]).includes(network)) {
+    throw new InvalidNetworkError(network);
+  }
+  const rail = detectRail(identifier);
+  if (network !== undefined) {
+    const wanted: Rail = network.startsWith("solana") ? "solana" : "evm";
+    if (wanted !== rail) throw new UnrecognizedIdentifierError(identifier);
+  }
+}
+
 export interface ResolveOptions {
   /** Force a network instead of using the configured default for the rail. */
   network?: string;
@@ -113,11 +140,8 @@ export interface ResolveOptions {
 
 /** Resolve a transaction on whichever rail its identifier belongs to. */
 export async function resolveTransaction(identifier: string, options: ResolveOptions = {}): Promise<ChainReceipt> {
-  const rail = options.network?.startsWith("solana")
-    ? "solana"
-    : options.network
-      ? "evm"
-      : detectRail(identifier);
+  validateLookup(identifier, options.network);
+  const rail = detectRail(identifier);
   return rail === "solana" ? resolveSolana(identifier, options) : resolveEvm(identifier, options);
 }
 

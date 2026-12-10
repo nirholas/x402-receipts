@@ -27,7 +27,10 @@
 export {
   resolveTransaction,
   detectRail,
+  validateLookup,
   KNOWN_ASSETS,
+  LOOKUP_NETWORKS,
+  InvalidNetworkError,
   TransactionNotFoundError,
   UnrecognizedIdentifierError,
   type ChainReceipt,

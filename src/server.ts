@@ -4,8 +4,10 @@ import { readFileSync } from "node:fs";
 import { activeRails, mountSolanaCheckout, paymentReceipt, paywall, usingSuiteDefaultPayTo } from "./payments.js";
 import {
   resolveTransaction,
+  InvalidNetworkError,
   TransactionNotFoundError,
   UnrecognizedIdentifierError,
+  validateLookup,
   type ResolveOptions,
 } from "./chain.js";
 import { ReceiptLedger, toCsv, type ReceiptFilter, type RequestMetadata } from "./ledger.js";
@@ -39,6 +41,17 @@ const PRICES: Record<string, string> = {
   "GET /export": "$0.01",
 };
 
+// Reject a malformed lookup BEFORE the paywall, so a bad identifier or network
+// name is a free 400 instead of a settled $0.001 payment followed by a 400.
+app.get("/receipt/:tx", (req, res, next) => {
+  try {
+    validateLookup(req.params.tx, asString(req.query.network));
+    next();
+  } catch (err) {
+    if (!sendLookupError(res, err)) next(err);
+  }
+});
+
 // `schemas` publishes each paid route's request/response contract inside the 402
 // challenge (`accepts[].outputSchema`), so an agent that hits the paywall knows
 // how to call the route and what it will get back without reading the OpenAPI
@@ -69,10 +82,7 @@ app.get("/receipt/:tx", async (req, res) => {
       paidWith: paymentReceipt(res),
     });
   } catch (err) {
-    if (err instanceof UnrecognizedIdentifierError) {
-      res.status(400).json({ error: "UNRECOGNIZED_IDENTIFIER", message: err.message, hint: "Pass ?network=base|base-sepolia|solana|solana-devnet" });
-      return;
-    }
+    if (sendLookupError(res, err)) return;
     if (err instanceof TransactionNotFoundError) {
       res.status(404).json({ error: "TRANSACTION_NOT_FOUND", message: err.message, transaction: err.transaction, network: err.network });
       return;
@@ -193,6 +203,20 @@ app.listen(port, () => {
   for (const [route, price] of Object.entries(PRICES)) console.log(`  ${route.padEnd(20)} ${price}`);
   console.log("\nFree routes:\n  POST /annotate/:tx (X-Admin-Key)\n  GET /summary\n  POST /verify\n  GET /.well-known/x402\n  GET /health\n");
 });
+
+/** Answer a lookup validation failure with 400. Returns false for any other error. */
+function sendLookupError(res: express.Response, err: unknown): boolean {
+  const hint = "Pass ?network=base|base-sepolia|solana|solana-devnet";
+  if (err instanceof UnrecognizedIdentifierError) {
+    res.status(400).json({ error: "UNRECOGNIZED_IDENTIFIER", message: err.message, hint });
+    return true;
+  }
+  if (err instanceof InvalidNetworkError) {
+    res.status(400).json({ error: "INVALID_NETWORK", message: err.message, hint });
+    return true;
+  }
+  return false;
+}
 
 function asString(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
