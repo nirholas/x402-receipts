@@ -116,6 +116,8 @@ Re-read `/supported` before relying on a fee payer: the facilitator owns that ke
 
 ## Use it as a library
 
+The ledger treats upper- and lowercase hex digits in a Base transaction hash as the same payment. Solana signatures remain case-sensitive. When an older file contains both spellings, the ledger counts one record, keeps the earliest resolution time and merges annotations, preferring the latest update on conflicts. Loading alone does not rewrite the file.
+
 ```ts
 import { resolveTransaction, ReceiptLedger, toCsv } from "x402-receipts";
 
