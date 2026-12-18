@@ -271,6 +271,13 @@ interface ParsedTokenBalance {
   uiTokenAmount: { amount: string; decimals: number; uiAmount: number | null };
 }
 
+// Newer Solana SDKs return bigint. The public receipt uses JSON numbers.
+function safeInteger(value: number | bigint): number {
+  const number = Number(value);
+  if (!Number.isSafeInteger(number)) throw new RangeError("Solana value exceeds the safe integer range");
+  return number;
+}
+
 async function resolveSolana(signature: string, options: ResolveOptions): Promise<ChainReceipt> {
   const { Connection } = await import("@solana/web3.js");
 
@@ -339,14 +346,14 @@ async function resolveSolana(signature: string, options: ResolveOptions): Promis
     network,
     transaction: signature,
     status: meta?.err ? "failed" : "success",
-    block: tx.slot ?? null,
-    timestamp: tx.blockTime ? new Date(tx.blockTime * 1000).toISOString() : null,
+    block: tx.slot != null ? safeInteger(tx.slot) : null,
+    timestamp: tx.blockTime != null ? new Date(safeInteger(tx.blockTime) * 1000).toISOString() : null,
     // The fee payer is always the first account key — on x402 Solana payments
     // that is the facilitator's sponsor, not the buyer. The buyer shows up as
     // the sender in `transfers`.
     submitter: accountKeys[0]?.pubkey?.toBase58() ?? null,
     transfers,
-    feeNative: meta?.fee != null ? meta.fee / 1e9 : null,
+    feeNative: meta?.fee != null ? safeInteger(meta.fee) / 1e9 : null,
     explorerUrl: `https://solscan.io/tx/${signature}${cluster}`,
   };
 }
