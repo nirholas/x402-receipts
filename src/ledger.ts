@@ -68,6 +68,11 @@ export interface ReceiptLedgerOptions {
   ephemeral?: boolean;
 }
 
+// Only Base hashes use hexadecimal. Solana signatures are case-sensitive base58.
+function transactionKey(transaction: string): string {
+  return /^0x[0-9a-fA-F]{64}$/.test(transaction) ? transaction.toLowerCase() : transaction;
+}
+
 export class ReceiptLedger {
   private records = new Map<string, ReceiptRecord>();
   private readonly file: string;
@@ -81,7 +86,8 @@ export class ReceiptLedger {
 
   /** Store (or refresh) a resolved transaction, keeping any existing metadata. */
   record(receipt: ChainReceipt, metadata: RequestMetadata = {}): ReceiptRecord {
-    const existing = this.records.get(receipt.transaction);
+    const key = transactionKey(receipt.transaction);
+    const existing = this.records.get(key);
     const primary = primaryTransfer(receipt);
     const now = new Date().toISOString();
 
@@ -106,14 +112,14 @@ export class ReceiptLedger {
       updatedAt: now,
     };
 
-    this.records.set(record.transaction, record);
+    this.records.set(key, record);
     this.save();
     return record;
   }
 
   /** Attach or update agent-side context on an already-resolved transaction. */
   annotate(transaction: string, metadata: RequestMetadata): ReceiptRecord | undefined {
-    const record = this.records.get(transaction);
+    const record = this.records.get(transactionKey(transaction));
     if (!record) return undefined;
     record.metadata = { ...record.metadata, ...withMerchant(metadata) };
     record.updatedAt = new Date().toISOString();
@@ -122,7 +128,7 @@ export class ReceiptLedger {
   }
 
   get(transaction: string): ReceiptRecord | undefined {
-    const record = this.records.get(transaction);
+    const record = this.records.get(transactionKey(transaction));
     return record ? { ...record } : undefined;
   }
 
@@ -183,7 +189,21 @@ export class ReceiptLedger {
     if (this.ephemeral || !existsSync(this.file)) return;
     try {
       const raw = JSON.parse(readFileSync(this.file, "utf8")) as ReceiptRecord[];
-      for (const record of raw) this.records.set(record.transaction, record);
+      for (const record of raw) {
+        const key = transactionKey(record.transaction);
+        const previous = this.records.get(key);
+        if (!previous) {
+          this.records.set(key, record);
+          continue;
+        }
+        // Older books can contain both spellings. File order need not be update order.
+        const [older, newer] = previous.updatedAt > record.updatedAt ? [record, previous] : [previous, record];
+        this.records.set(key, {
+          ...newer,
+          resolvedAt: older.resolvedAt < newer.resolvedAt ? older.resolvedAt : newer.resolvedAt,
+          metadata: { ...older.metadata, ...newer.metadata },
+        });
+      }
     } catch {
       // Corrupt or empty file — start fresh rather than crash on boot.
     }
