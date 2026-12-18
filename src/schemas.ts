@@ -1,7 +1,7 @@
 // GENERATED from openapi.json — do not edit by hand.
 //
 // Per-route invocation contracts published inside the x402 402 challenge as
-// `accepts[].outputSchema`. `input` tells an agent how to build the request
+// the x402 v2 Bazaar extension (`extensions.bazaar`). `input` tells an agent how to build the request
 // (method, query/path params, JSON body fields); `output` is the JSON Schema of
 // the 200 body it gets back once payment settles.
 //
@@ -23,11 +23,16 @@ export const ROUTE_SCHEMAS: Record<string, RouteSchema> = {
       "queryParams": {
         "network": {
           "type": "string",
+          "description": "Network to read the transaction on: a network name or its CAIP-2 id (what an x402 v2 PAYMENT-RESPONSE reports). Omitted, it is detected from the identifier's shape and the server's configured network for that rail.",
           "enum": [
             "base",
             "base-sepolia",
             "solana",
-            "solana-devnet"
+            "solana-devnet",
+            "eip155:8453",
+            "eip155:84532",
+            "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+            "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1"
           ]
         },
         "resource": {

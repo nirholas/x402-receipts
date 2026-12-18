@@ -22,7 +22,7 @@ Resolve one transaction. **The identifier's shape picks the chain**: `0x` + 64 h
 
 | param | meaning |
 |---|---|
-| `network` | `base` \| `base-sepolia` \| `solana` \| `solana-devnet`. Overrides shape detection and the server default. |
+| `network` | `base` \| `base-sepolia` \| `solana` \| `solana-devnet`, or the CAIP-2 id (`eip155:84532`, `solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1`, …) a `PAYMENT-RESPONSE` reports. Overrides shape detection and the server default. |
 | `resource` | The x402 resource this payment bought, e.g. `https://api.example.com/report` |
 | `merchant` | Merchant host. Derived from `resource` when omitted. |
 | `label` | Free-form: which agent, which run, which task |
@@ -55,7 +55,7 @@ Resolve one transaction. **The identifier's shape picks the chain**: `0x` + 64 h
     "signature": "7c1a…",
     "algorithm": "HMAC-SHA256"
   },
-  "paidWith": { "rail": "evm", "network": "base-sepolia", "transaction": "0x…", "payer": "0x9a…" }
+  "paidWith": { "rail": "evm", "network": "eip155:84532", "transaction": null, "payer": "0x9a…" }
 }
 ```
 
@@ -110,30 +110,31 @@ Totals only, no rows: `{ summary, filter }`. Accepts `rail`, `merchant`, `since`
 
 ## Payment
 
-- Protocol: **x402**, `scheme: "exact"`, `x402Version: 1`.
+- Protocol: **x402**, `scheme: "exact"`, `x402Version: 2`.
 - Asset: **USDC** (6 decimals) on both rails.
-- Rails in every 402 `accepts` array (each rail has its own facilitator; nothing on one rail settles through the other):
-  - Base: `base-sepolia` by default, `base` with `NETWORK=base`. payTo `0x40252CFDF8B20Ed757D61ff157719F33Ec332402` unless `PAY_TO_ADDRESS` is set. Facilitator `https://x402.org/facilitator` by default, which lists only test networks, so Base mainnet needs `FACILITATOR_URL=https://facilitator.payai.network`.
-  - Solana: `solana` (mainnet) by default, `solana-devnet` with `SOLANA_NETWORK=devnet`. payTo `WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW` unless `SOLANA_PAY_TO_ADDRESS` is set. Facilitator `https://facilitator.payai.network`. `extra.feePayer` sponsors the SOL fee, so you need only USDC. The default `SOLANA_FEE_PAYER` is PayAI's devnet sponsor, which does not match the mainnet sponsor the facilitator publishes at `/supported`: on a default mainnet server, treat the Solana rail as not settleable and use Base Sepolia, or ask the operator to set `SOLANA_FEE_PAYER`.
-- Pay with `x402-fetch`, `@three-ws/x402-payment-modal`, or any x402 client.
-- The 200 carries `X-PAYMENT-RESPONSE` (base64 JSON) with rail, network, transaction and payer — which is, pleasingly, exactly the identifier you'd feed back into `GET /receipt/:tx`.
+- Rails in every 402 `accepts` array (CAIP-2 networks; one facilitator settles both: `https://x402.org/facilitator` on testnets, `https://facilitator.payai.network` on mainnet, unless the operator sets `FACILITATOR_URL`):
+  - Base: `eip155:84532` (Base Sepolia) by default, `eip155:8453` with `NETWORK=base`. payTo `0x40252CFDF8B20Ed757D61ff157719F33Ec332402` unless `PAY_TO_ADDRESS` is set.
+  - Solana: `solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1` (Devnet) by default, `solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp` (mainnet) with `NETWORK=base` (it follows the Base side unless `SOLANA_NETWORK` is set). payTo `WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW` unless `SOLANA_PAY_TO_ADDRESS` is set. `extra.feePayer` is the facilitator's fee payer and covers the SOL fee, so you need only USDC.
+- The challenge is in the `PAYMENT-REQUIRED` header (base64 JSON, same object as the body). Pay with `@x402/fetch` + `@x402/evm` / `@x402/svm`, `@three-ws/x402-payment-modal`, or any x402 v2 client; send the payment in `PAYMENT-SIGNATURE`.
+- The payment settles only if the route answers below 400: a 404 or 502 lookup is not charged.
+- The 200 carries `PAYMENT-RESPONSE` (base64 JSON) with `success`, `transaction`, `network` (CAIP-2) and `payer` — which is, pleasingly, exactly the identifier and network you'd feed back into `GET /receipt/:tx?network=`. The body's `paidWith.transaction` is `null`, because settlement happens after the body is written.
 
 ## Error codes
 
 | status | body `error` | meaning |
 |---|---|---|
-| 402 | `X-PAYMENT header is required` | Unpaid. Read `accepts`, pay, retry. |
-| 402 | `invalid X-PAYMENT header: …` / `unsupported rail: …` | Malformed payload, or a network this endpoint doesn't take. |
-| 402 | `payment rejected: …` / `settlement failed: …` | Facilitator refused or couldn't settle. Not charged. |
+| 402 | `PAYMENT-SIGNATURE header is required` | Unpaid. Read `accepts`, pay, retry. |
+| 402 | `invalid PAYMENT-SIGNATURE header: …` / `x402 v1 X-PAYMENT header is not accepted: …` / `unsupported rail: …` | Malformed payload, an x402 v1 client, or a network this endpoint doesn't take. |
+| 402 | `payment rejected: …` / `insufficient_funds` and other facilitator reasons | Facilitator refused or couldn't settle. Not charged, and no content. |
 | 400 | `UNRECOGNIZED_IDENTIFIER` | Not a Base hash or a Solana signature, or it does not match `?network=`. Answered before the paywall: never charged. |
-| 400 | `INVALID_NETWORK` | `?network=` is not `base`, `base-sepolia`, `solana` or `solana-devnet`. Answered before the paywall: never charged. |
+| 400 | `INVALID_NETWORK` | `?network=` is not `base`, `base-sepolia`, `solana` or `solana-devnet` (or one of their CAIP-2 ids). Answered before the paywall: never charged. |
 | 400 | `BAD_REQUEST` | `/verify` without `payload` + `signature`. |
 | 401 | `UNAUTHORIZED` | `/annotate` without a valid `X-Admin-Key`. |
-| 404 | `TRANSACTION_NOT_FOUND` | Unconfirmed, wrong network, or outside the RPC's history window. Payment has already settled; there is no refund. |
+| 404 | `TRANSACTION_NOT_FOUND` | Unconfirmed, wrong network, or outside the RPC's history window. Not charged: the payment settles only on a 200. |
 | 404 | `RECEIPT_NOT_FOUND` | Annotating a transaction that was never resolved. |
 | 500 | `no_payment_rail` | Server misconfigured: no valid payTo on either rail. |
-| 502 | `RPC_ERROR` | Chain RPC failed (usually rate limiting on a public endpoint). Payment has already settled; there is no refund. |
-| 502 | `facilitator_unreachable` / `settlement_error` | Facilitator down. Retry; not charged. |
+| 502 | `RPC_ERROR` | Chain RPC failed (usually rate limiting on a public endpoint). Not charged: the payment settles only on a 200. |
+| 502 / 503 | `facilitator_unreachable` / `facilitator_unavailable` | Facilitator down. Retry; not charged. |
 
 ## Discovery
 

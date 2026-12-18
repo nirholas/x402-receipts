@@ -21,43 +21,51 @@ curl -i -s "localhost:4033/receipt/0x33b7dd081487769518a62d6da79f1e9f2872c02253b
 
 ```http
 HTTP/1.1 402 Payment Required
-Access-Control-Expose-Headers: x-payment-response
+Access-Control-Expose-Headers: PAYMENT-REQUIRED, PAYMENT-RESPONSE
+PAYMENT-REQUIRED: eyJ4NDAyVmVyc2lvbiI6Miwi…
 ```
+
+The `PAYMENT-REQUIRED` header is the base64 of the same object the body carries:
 
 ```jsonc
 {
-  "x402Version": 1,
-  "error": "X-PAYMENT header is required",
+  "x402Version": 2,
+  "error": "PAYMENT-SIGNATURE header is required",
+  "resource": {
+    "url": "http://localhost:4033/receipt/0x33b7dd08…",
+    "description": "x402-receipts — GET /receipt/:tx",
+    "mimeType": "application/json",
+    "serviceName": "x402-receipts"
+  },
   "accepts": [
     {
-      "scheme": "exact", "network": "base-sepolia", "maxAmountRequired": "1000",
-      "resource": "http://localhost:4033/receipt/0x33b7dd08…",
-      "description": "x402-receipts: GET /receipt/:tx",
-      "mimeType": "application/json",
+      "scheme": "exact", "network": "eip155:84532", "amount": "1000",
+      "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
       "payTo": "0x40252CFDF8B20Ed757D61ff157719F33Ec332402",
       "maxTimeoutSeconds": 60,
-      "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
       "extra": { "name": "USDC", "version": "2" }
     },
     {
-      "scheme": "exact", "network": "solana", "maxAmountRequired": "1000",
-      "resource": "http://localhost:4033/receipt/0x33b7dd08…",
-      "description": "x402-receipts: GET /receipt/:tx",
-      "mimeType": "application/json",
+      "scheme": "exact", "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1", "amount": "1000",
+      "asset": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
       "payTo": "WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW",
       "maxTimeoutSeconds": 60,
-      "asset": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
-      "extra": { "name": "USD Coin", "decimals": 6, "feePayer": "2wKupLR9q6wXYppw8Gr2NvWxKBUqm4PPJKkQfoxHDBg4", "amount": "1000" }
+      "extra": { "feePayer": "<the facilitator's fee payer>" }
     }
-  ]
+  ],
+  "extensions": { "bazaar": { "info": { "input": { … }, "output": { … } }, "schema": { … } } }
 }
 ```
+
+Networks are CAIP-2 ids: `eip155:84532` is Base Sepolia and
+`solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1` is Solana Devnet (the defaults). With
+`NETWORK=base` they are `eip155:8453` and `solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp`.
 
 Just the rails:
 
 ```bash
 curl -s "localhost:4033/receipt/0x33b7dd08…" \
-  | jq -r '.accepts[] | "\(.network)\t$\(.maxAmountRequired|tonumber/1000000)\t\(.payTo)"'
+  | jq -r '.accepts[] | "\(.network)\t$\(.amount|tonumber/1000000)\t\(.payTo)"'
 ```
 
 ## 3. Pay
@@ -66,7 +74,7 @@ Signing needs a wallet, so produce the header with an x402 client (`npm run clie
 
 ```bash
 curl -s "localhost:4033/receipt/0x33b7dd081487769518a62d6da79f1e9f2872c02253b0981ac6317fc0c51c65e2?network=base" \
-  -H "X-PAYMENT: $X_PAYMENT" | jq .receipt.payload
+  -H "PAYMENT-SIGNATURE: $X_PAYMENT" | jq .receipt.payload
 ```
 
 ```jsonc
@@ -86,7 +94,7 @@ No `?network=` needed — the base58 shape is enough:
 
 ```bash
 curl -s "localhost:4033/receipt/qMvBwBSdfWTAPyDZi1BDk3Nu68HEVAsz9aMexw3XT7rLobYmpLSg1BBW9Bgvpt1e7A8NUjcuSjAZ5aoYF8cARjj" \
-  -H "X-PAYMENT: $X_PAYMENT" | jq '.receipt.payload | {rail, network, payer, payee, amount, symbol}'
+  -H "PAYMENT-SIGNATURE: $X_PAYMENT" | jq '.receipt.payload | {rail, network, payer, payee, amount, symbol}'
 ```
 
 ```jsonc
@@ -104,7 +112,7 @@ At resolve time:
 
 ```bash
 curl -s "localhost:4033/receipt/0x33b7dd08…?resource=https%3A%2F%2Fapi.example.com%2Freport&category=data&label=run-8812" \
-  -H "X-PAYMENT: $X_PAYMENT" | jq .receipt.payload.metadata
+  -H "PAYMENT-SIGNATURE: $X_PAYMENT" | jq .receipt.payload.metadata
 # { "resource": "https://api.example.com/report", "merchant": "api.example.com",
 #   "category": "data", "label": "run-8812" }
 ```
@@ -120,14 +128,14 @@ curl -s -X POST localhost:4033/annotate/0x33b7dd08… \
 ## 6. Buy the book
 
 ```bash
-curl -s "localhost:4033/export?since=2026-08-01" -H "X-PAYMENT: $X_PAYMENT" \
+curl -s "localhost:4033/export?since=2026-08-01" -H "PAYMENT-SIGNATURE: $X_PAYMENT" \
   | jq '{summary: .export.payload.summary, csv: (.csv | split("\r\n")[0:3])}'
 ```
 
 Straight to a file for accounting:
 
 ```bash
-curl -s "localhost:4033/export?category=data" -H "X-PAYMENT: $X_PAYMENT" \
+curl -s "localhost:4033/export?category=data" -H "PAYMENT-SIGNATURE: $X_PAYMENT" \
   | jq -r .csv > august-data.csv
 ```
 
@@ -137,7 +145,7 @@ Filters compose: `?rail=solana&merchant=api.example.com&since=2026-08-01&until=2
 
 ```bash
 curl -s -X POST localhost:4033/verify -H 'content-type: application/json' \
-  -d "$(curl -s localhost:4033/export -H "X-PAYMENT: $X_PAYMENT" | jq -c .export)"
+  -d "$(curl -s localhost:4033/export -H "PAYMENT-SIGNATURE: $X_PAYMENT" | jq -c .export)"
 # { "valid": true }
 ```
 
@@ -147,13 +155,13 @@ Edit one digit of `records` and it returns `false`.
 
 ```bash
 # Not a hash or a signature
-curl -s "localhost:4033/receipt/hello" -H "X-PAYMENT: $X_PAYMENT" | jq
-# { "error": "UNRECOGNIZED_IDENTIFIER", "hint": "Pass ?network=base|base-sepolia|solana|solana-devnet" }
+curl -s "localhost:4033/receipt/hello" -H "PAYMENT-SIGNATURE: $X_PAYMENT" | jq
+# { "error": "UNRECOGNIZED_IDENTIFIER", "hint": "Pass ?network=base|base-sepolia|solana|solana-devnet, or the CAIP-2 id (e.g. eip155:84532)" }
 
 # Real shape, no such transaction
 curl -s "localhost:4033/receipt/0x9999999999999999999999999999999999999999999999999999999999999999?network=base" \
-  -H "X-PAYMENT: $X_PAYMENT" | jq -r .error
-# TRANSACTION_NOT_FOUND
+  -H "PAYMENT-SIGNATURE: $X_PAYMENT" | jq -r .error
+# TRANSACTION_NOT_FOUND   (not charged: the payment settles only on a 200)
 
 # Annotating something never resolved
 curl -s -X POST localhost:4033/annotate/0xdead… -H 'X-Admin-Key: dev-admin-key' \

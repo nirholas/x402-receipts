@@ -27,3 +27,10 @@ test("an explicit network that matches the identifier passes", () => {
   assert.doesNotThrow(() => validateLookup(EVM_HASH, "base-sepolia"));
   assert.doesNotThrow(() => validateLookup(SOL_SIG, "solana-devnet"));
 });
+
+test("the CAIP-2 network an x402 v2 receipt reports is accepted and checked against the identifier", () => {
+  assert.doesNotThrow(() => validateLookup(EVM_HASH, "eip155:84532"));
+  assert.doesNotThrow(() => validateLookup(SOL_SIG, "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1"));
+  assert.throws(() => validateLookup(EVM_HASH, "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp"), UnrecognizedIdentifierError);
+  assert.throws(() => validateLookup(EVM_HASH, "eip155:1"), InvalidNetworkError);
+});

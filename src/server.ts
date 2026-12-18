@@ -1,9 +1,19 @@
 import "dotenv/config";
 import express from "express";
 import { readFileSync } from "node:fs";
-import { activeRails, mountSolanaCheckout, paymentReceipt, paywall, usingSuiteDefaultPayTo } from "./payments.js";
+import {
+  activeRails,
+  facilitatorUrl,
+  mountSolanaCheckout,
+  paymentReceipt,
+  paywall,
+  usingSuiteDefaultPayTo,
+  type RoutePrices,
+} from "./payments.js";
 import {
   resolveTransaction,
+  defaultLookupNetworks,
+  lookupNetwork,
   InvalidNetworkError,
   TransactionNotFoundError,
   UnrecognizedIdentifierError,
@@ -13,6 +23,7 @@ import {
 import { ReceiptLedger, toCsv, type ReceiptFilter, type RequestMetadata } from "./ledger.js";
 import { signed, verify } from "./sign.js";
 import { ROUTE_SCHEMAS } from "./schemas.js";
+import { liveManifest } from "./x402.js";
 
 /**
  * x402-receipts — receipts and accounting for agent spending.
@@ -36,13 +47,18 @@ const ledger = new ReceiptLedger({ file: process.env.LEDGER_FILE || "data/receip
 const app = express();
 app.use(express.json());
 
-const PRICES: Record<string, string> = {
+// Both routes use the paywall's default flow: verify, run the handler, settle
+// only if it answered below 400. Neither handler needs the payment's own
+// transaction hash (the body's `paidWith.transaction` is null; the hash is in
+// the PAYMENT-RESPONSE header), so a lookup that ends in 404
+// TRANSACTION_NOT_FOUND or 502 RPC_ERROR is not charged.
+const PRICES: RoutePrices = {
   "GET /receipt/:tx": "$0.001",
   "GET /export": "$0.01",
 };
 
 // Reject a malformed lookup BEFORE the paywall, so a bad identifier or network
-// name is a free 400 instead of a settled $0.001 payment followed by a 400.
+// name is a free 400 without even verifying a payment.
 app.get("/receipt/:tx", (req, res, next) => {
   try {
     validateLookup(req.params.tx, asString(req.query.network));
@@ -53,7 +69,7 @@ app.get("/receipt/:tx", (req, res, next) => {
 });
 
 // `schemas` publishes each paid route's request/response contract inside the 402
-// challenge (`accepts[].outputSchema`), so an agent that hits the paywall knows
+// challenge (the x402 v2 Bazaar extension, `extensions.bazaar`), so an agent that hits the paywall knows
 // how to call the route and what it will get back without reading the OpenAPI
 // document first. Generated from openapi.json — see src/schemas.ts.
 app.use(paywall(PRICES, { service: "x402-receipts", schemas: ROUTE_SCHEMAS }));
@@ -99,7 +115,7 @@ app.get("/receipt/:tx", async (req, res) => {
 app.get("/export", (req, res) => {
   const filter: ReceiptFilter = clean({
     rail: asRail(req.query.rail),
-    network: asString(req.query.network),
+    network: asNetwork(req.query.network),
     payer: asString(req.query.payer),
     payee: asString(req.query.payee),
     merchant: asString(req.query.merchant),
@@ -165,8 +181,27 @@ app.post("/verify", (req, res) => {
   res.json({ valid: verify(payload, signature) });
 });
 
-app.get("/.well-known/x402", (_req, res) => {
-  res.type("application/json").send(readFileSync("public/.well-known/x402", "utf8"));
+// Discovery manifest with the live rails (networks, payTo, facilitator), so it
+// never advertises a network or address this process would not accept.
+const manifest = JSON.parse(readFileSync("public/.well-known/x402", "utf8")) as Record<string, unknown>;
+app.get("/.well-known/x402", async (_req, res) => {
+  const doc = await liveManifest(manifest);
+  if (Array.isArray(manifest.rails)) {
+    const live = (doc.payment as { rails: { rail: string; network: string; label: string; payTo: string }[] }).rails;
+    const accepts = ((doc.resources as { accepts?: { network: string; asset: string }[] }[] | undefined)?.find(
+      (r) => r.accepts?.length,
+    )?.accepts ?? []) as { network: string; asset: string }[];
+    doc.rails = live.map((r) => ({
+      rail: r.rail,
+      network: r.network,
+      label: r.label,
+      asset: "USDC",
+      assetAddress: accepts.find((a) => a.network === r.network)?.asset,
+      payTo: r.payTo,
+      facilitator: facilitatorUrl(),
+    }));
+  }
+  res.type("application/json").send(JSON.stringify(doc, null, 2));
 });
 
 app.get("/health", (_req, res) => {
@@ -176,7 +211,7 @@ app.get("/health", (_req, res) => {
     rails: activeRails(),
     resolvers: {
       base: process.env.BASE_RPC_URL ?? "public Base RPC (viem default)",
-      solana: process.env.SOLANA_RPC_URL ?? "https://api.mainnet-beta.solana.com",
+      solana: solanaResolver(),
     },
     ledgerSize: ledger.list().length,
   });
@@ -190,14 +225,15 @@ app.listen(port, () => {
   console.log(`\nx402-receipts on http://localhost:${port}`);
   console.log("\nPayment rails (client picks one):");
   for (const rail of activeRails()) {
-    console.log(`  ${rail.rail.padEnd(7)} ${rail.network.padEnd(14)} USDC → ${rail.payTo}`);
+    console.log(`  ${rail.rail.padEnd(7)} ${rail.network.padEnd(40)} USDC → ${rail.payTo}`);
   }
+  console.log(`  facilitator: ${facilitatorUrl()}`);
   if (usingSuiteDefaultPayTo()) {
     console.log("  note: using suite default payTo — set PAY_TO_ADDRESS / SOLANA_PAY_TO_ADDRESS to receive funds yourself");
   }
   console.log("\nChain resolvers (keyless public RPC by default):");
   console.log(`  base    ${process.env.BASE_RPC_URL ?? "viem public endpoint"}`);
-  console.log(`  solana  ${process.env.SOLANA_RPC_URL ?? "https://api.mainnet-beta.solana.com"}`);
+  console.log(`  solana  ${solanaResolver()}`);
   console.log(`\nLedger: ${process.env.LEDGER_FILE || "data/receipts.json"} (${ledger.list().length} receipts)`);
   console.log("\nPaid routes:");
   for (const [route, price] of Object.entries(PRICES)) console.log(`  ${route.padEnd(20)} ${price}`);
@@ -206,7 +242,7 @@ app.listen(port, () => {
 
 /** Answer a lookup validation failure with 400. Returns false for any other error. */
 function sendLookupError(res: express.Response, err: unknown): boolean {
-  const hint = "Pass ?network=base|base-sepolia|solana|solana-devnet";
+  const hint = "Pass ?network=base|base-sepolia|solana|solana-devnet, or the CAIP-2 id (e.g. eip155:84532)";
   if (err instanceof UnrecognizedIdentifierError) {
     res.status(400).json({ error: "UNRECOGNIZED_IDENTIFIER", message: err.message, hint });
     return true;
@@ -220,6 +256,20 @@ function sendLookupError(res: express.Response, err: unknown): boolean {
 
 function asString(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+/** The Solana RPC a lookup without ?network= uses (the Solana rail's cluster by default). */
+function solanaResolver(): string {
+  if (process.env.SOLANA_RPC_URL) return process.env.SOLANA_RPC_URL;
+  return defaultLookupNetworks().solana === "solana-devnet"
+    ? "https://api.devnet.solana.com"
+    : "https://api.mainnet-beta.solana.com";
+}
+
+/** A `?network=` filter: CAIP-2 ids map to the network names the ledger stores. */
+function asNetwork(value: unknown): string | undefined {
+  const raw = asString(value);
+  return raw === undefined ? undefined : (lookupNetwork(raw) ?? raw);
 }
 
 function asRail(value: unknown): "evm" | "solana" | undefined {

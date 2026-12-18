@@ -22,11 +22,11 @@ npm run dev            # http://localhost:4033
 curl -s localhost:4033/summary | jq                              # free: totals of the ledger
 curl -si "localhost:4033/receipt/0x33b7dd081487769518a62d6da79f1e9f2872c02253b0981ac6317fc0c51c65e2"   # 402 with accepts[]
 curl -s localhost:4033/receipt/nonsense                          # 400 UNRECOGNIZED_IDENTIFIER, no payment taken
-PRIVATE_KEY=0x... npm run client                                 # pay on base-sepolia, resolve, export
+PRIVATE_KEY=0x... npm run client                                 # pay on Base Sepolia, resolve, export
 npm test                                                         # lookup validation tests (tsx --test)
 ```
 
-The unpaid request answers `402` with `x402Version: 1` and an `accepts` array holding one USDC requirement per rail. The client picks the rail it has a wallet for, retries with an `X-PAYMENT` header, and gets the receipt plus an `X-PAYMENT-RESPONSE` header. `npm run client` needs a Base Sepolia wallet funded with test USDC (`PRIVATE_KEY`).
+The unpaid request answers `402` with `x402Version: 2` and an `accepts` array holding one USDC requirement per rail. The client picks the rail it has a wallet for, retries with an `PAYMENT-SIGNATURE` header, and gets the receipt plus an `PAYMENT-RESPONSE` header. `npm run client` needs a Base Sepolia wallet funded with test USDC (`PRIVATE_KEY`).
 
 ## Install
 
@@ -46,7 +46,7 @@ x402-receipts is not published from this repository. The `x402-receipts` package
 
 <sub>*requires the `X-Admin-Key` header (`ADMIN_KEY`).</sub>
 
-`GET /receipt/:tx` takes optional `network` (`base`, `base-sepolia`, `solana`, `solana-devnet`) plus `resource`, `merchant`, `label` and `category` metadata. `GET /export` filters by `rail`, `network`, `payer`, `payee`, `merchant`, `category`, `since` (inclusive) and `until` (exclusive). Both formats come back in one response because CSV is what accounting software imports and JSON is what the next agent parses.
+`GET /receipt/:tx` takes optional `network` (`base`, `base-sepolia`, `solana`, `solana-devnet`, or the CAIP-2 id an x402 v2 `PAYMENT-RESPONSE` reports, such as `eip155:84532`) plus `resource`, `merchant`, `label` and `category` metadata. `GET /export` filters by `rail`, `network`, `payer`, `payee`, `merchant`, `category`, `since` (inclusive) and `until` (exclusive). Both formats come back in one response because CSV is what accounting software imports and JSON is what the next agent parses.
 
 ## Two chains, one lookup
 
@@ -62,40 +62,29 @@ curl "localhost:4033/receipt/qMvBwBSdfWTAPyDZi1BDk3Nu68HEVAsz9aMexw3XT7rLobYmpLS
 
 On x402 Solana payments the fee payer is the facilitator's sponsor, not the buyer. Read `payer` from the transfer, never the fee payer.
 
-The network a lookup reads is the one in `?network=`, otherwise `NETWORK` (Base, default `base-sepolia`) or `SOLANA_NETWORK` (Solana, default mainnet). A malformed identifier, an unknown network name, or an identifier that does not match the named network is a `400` answered before the paywall, so it costs nothing. A well-formed identifier the chain does not have is a `404` after payment has settled.
+The network a lookup reads is the one in `?network=`, otherwise the network this server accepts payment on for that rail: `NETWORK` (Base, default `base-sepolia`) or `SOLANA_NETWORK` (Solana; unset it follows `NETWORK`, so Devnet by default and mainnet with `NETWORK=base`). A malformed identifier, an unknown network name, or an identifier that does not match the named network is a `400` answered before the paywall, so it costs nothing. A well-formed identifier the chain does not have is a `404`, and an RPC failure a `502`; the payment settles only when the lookup answers 200, so neither is charged.
 
 ## Payment: what the defaults really do
 
+The service speaks x402 v2: the 402 challenge is in the `PAYMENT-REQUIRED` header (and the body), payments arrive in `PAYMENT-SIGNATURE`, the settlement receipt goes back in `PAYMENT-RESPONSE`, and networks are CAIP-2 ids.
+
 | | Base rail | Solana rail |
 |---|---|---|
-| Default network | `base-sepolia` (testnet) | `solana` (**mainnet**) |
-| Switch with | `NETWORK=base` | `SOLANA_NETWORK=devnet` |
-| Facilitator | `FACILITATOR_URL`, default `https://x402.org/facilitator` | `SOLANA_FACILITATOR_URL`, default `https://facilitator.payai.network` |
+| Default network | Base Sepolia `eip155:84532` (testnet) | Solana Devnet `solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1` (testnet) |
+| Mainnet | `NETWORK=base` → `eip155:8453` | follows `NETWORK` → `solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp` (or set `SOLANA_NETWORK`) |
 | Default receive address | `0x40252CFDF8B20Ed757D61ff157719F33Ec332402` | `WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW` |
 
-Two separate facilitators are configured, one per rail. Nothing on one rail settles through the other facilitator. Read against the facilitators' own `/supported` lists (checked 2026-12-10):
+One facilitator settles both rails: `https://x402.org/facilitator` on testnets (it lists only test networks) and `https://facilitator.payai.network` on mainnet, unless `FACILITATOR_URL` is set. At startup the service reads the facilitator's `/supported` list and leaves out any rail it cannot settle. The Solana entry's `extra.feePayer` comes from that list too, so it always matches the facilitator in use.
 
-- `x402.org/facilitator` lists only test networks (`base-sepolia`, `solana-devnet`). It cannot settle Base mainnet.
-- `facilitator.payai.network` lists `base`, `base-sepolia`, `solana` and `solana-devnet`, each Solana network with its own `extra.feePayer`.
-- The default `SOLANA_FEE_PAYER` is `2wKupLR9q6wXYppw8Gr2NvWxKBUqm4PPJKkQfoxHDBg4`, which is the PayAI **devnet** sponsor, while the default Solana network is mainnet. The facilitator publishes a different fee payer for mainnet (`CjNFTjvBhbJJd2B5ePPMHRLx1ELZpa8dwQgGL727eKww`), so on the defaults the Solana rail advertises a sponsor the mainnet facilitator does not list, and it should not be expected to settle. The Base Sepolia rail should. (No payment was settled to confirm this; it is read from the code and the `/supported` lists.)
-
-For a working setup, pick one:
+For Base and Solana mainnet:
 
 ```bash
-# Solana devnet (works on the defaults' own fee payer)
-SOLANA_NETWORK=devnet
-
-# Solana mainnet: use the fee payer PayAI publishes for network "solana"
-# (extra.feePayer at https://facilitator.payai.network/supported; CjNFTjvBhbJJd2B5ePPMHRLx1ELZpa8dwQgGL727eKww when checked)
-SOLANA_NETWORK=mainnet-beta
-SOLANA_FEE_PAYER=CjNFTjvBhbJJd2B5ePPMHRLx1ELZpa8dwQgGL727eKww
-
-# Base mainnet: the default facilitator cannot settle it, PayAI can
 NETWORK=base
-FACILITATOR_URL=https://facilitator.payai.network
+PAY_TO_ADDRESS=0xYourBaseAddress
+SOLANA_PAY_TO_ADDRESS=YourSolanaAddress
 ```
 
-Re-read `/supported` before relying on a fee payer: the facilitator owns that key, not this repo.
+Both routes settle only after the handler answered below 400. The body's `paidWith` describes the verified payment; its `transaction` is `null` because settlement happens after the body is written, so read your payment's hash and CAIP-2 network from `PAYMENT-RESPONSE` (they can be fed straight back into `GET /receipt/:tx?network=`).
 
 ## Configuration
 
@@ -103,10 +92,9 @@ Re-read `/supported` before relying on a fee payer: the facilitator owns that ke
 |---|---|---|
 | `PAY_TO_ADDRESS` | suite address above | Base receive address. Set your own. |
 | `SOLANA_PAY_TO_ADDRESS` | suite address above | Solana receive address. Set your own. |
-| `NETWORK` | `base-sepolia` | `base` or `base-sepolia`; also the default network for Base lookups |
-| `SOLANA_NETWORK` | mainnet | `devnet` selects `solana-devnet`; anything else is mainnet; also the default for Solana lookups |
-| `FACILITATOR_URL` / `SOLANA_FACILITATOR_URL` | see above | Verify and settle endpoints per rail |
-| `SOLANA_FEE_PAYER` | PayAI devnet sponsor | Sponsor key advertised in `accepts[].extra.feePayer` |
+| `NETWORK` | `base-sepolia` | `base` or `base-sepolia`, or a CAIP-2 id; also the default network for Base lookups |
+| `SOLANA_NETWORK` | follows `NETWORK` | `devnet` or `mainnet-beta`, or a CAIP-2 id. Unset: Devnet with Base Sepolia, mainnet with Base; also the default for Solana lookups |
+| `FACILITATOR_URL` | x402.org on testnets, PayAI on mainnet | One facilitator verifies and settles both rails |
 | `BASE_RPC_URL` / `SOLANA_RPC_URL` | public RPC | Chain readers. The public endpoints are rate-limited. |
 | `LEDGER_FILE` | `data/receipts.json` | The ledger, written atomically as JSON |
 | `ADMIN_KEY` | `dev-admin-key` | Guards `POST /annotate/:tx`. The default is public in this repo. |
@@ -152,11 +140,11 @@ A small Express service that resolves a Base transaction hash or a Solana transa
 
 ### Does it work with Solana, or only Base?
 
-Both. The identifier's shape selects the chain, and every 402 offers a USDC requirement on each rail. See "Payment: what the defaults really do" for which rail settles on the defaults (Base Sepolia does, Solana does not until you set `SOLANA_FEE_PAYER` or `SOLANA_NETWORK=devnet`).
+Both. The identifier's shape selects the chain, and every 402 offers a USDC requirement on each rail. Both rails default to testnets (Base Sepolia and Solana Devnet) and settle through one facilitator; see "Payment: what the defaults really do".
 
 ### Does it need an API key?
 
-No. Chain reads use public keyless RPC (`mainnet.base.org` via viem, `api.mainnet-beta.solana.com`). Both are rate-limited, so set `BASE_RPC_URL` and `SOLANA_RPC_URL` to a dedicated provider before depending on it.
+No. Chain reads use public keyless RPC (the Base or Base Sepolia endpoint via viem, `api.devnet.solana.com` or `api.mainnet-beta.solana.com`). Both are rate-limited, so set `BASE_RPC_URL` and `SOLANA_RPC_URL` to a dedicated provider before depending on it.
 
 ### Can I `npm install x402-receipts`?
 
@@ -164,7 +152,7 @@ No. That name on npm belongs to an unrelated project. Clone this repository.
 
 ### Am I charged if the lookup fails?
 
-It depends on where it fails. A malformed identifier, an unknown `network`, or a mismatched identifier and network is a `400` before the paywall: no charge. After that the request is verified and settled first and resolved second, so a well-formed hash the chain does not know (`404 TRANSACTION_NOT_FOUND`) or an RPC failure (`502 RPC_ERROR`) happens after the payment settled, and there is no refund path in the code. A facilitator that rejects or cannot settle returns a `402` or `502` without settling.
+It depends on where it fails. A malformed identifier, an unknown `network`, or a mismatched identifier and network is a `400` before the paywall: no charge. After that the payment is verified, the lookup runs, and the payment settles only if the lookup answered 200. A well-formed hash the chain does not know (`404 TRANSACTION_NOT_FOUND`) or an RPC failure (`502 RPC_ERROR`) is therefore not charged. A facilitator that rejects the payment returns a `402`; if settlement fails after a successful lookup you get a `402` instead of the receipt.
 
 ### How are receipts signed, and can I trust the signature?
 

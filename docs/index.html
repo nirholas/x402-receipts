@@ -127,7 +127,7 @@
 
   <h2>The problem</h2>
   <p>An x402 payment succeeds and your agent gets this back:</p>
-  <pre><code>X-PAYMENT-RESPONSE: { "success": true, "network": "base-sepolia", "transaction": "0x33b7dd08…" }</code></pre>
+  <pre><code>PAYMENT-RESPONSE: { "success": true, "network": "eip155:84532", "transaction": "0x33b7dd08…", "payer": "0x8f2c…" }</code></pre>
   <p>That is not a receipt. No amount, no counterparty, no timestamp, no idea what was bought. At month end you have a few thousand of them across two chains and a finance function that would like a CSV.</p>
 
   <h2>Pricing</h2>
@@ -194,10 +194,10 @@ toCsv(ledger.list({ since: "2026-08-01" }));</code></pre>
         <text x="55" y="88" text-anchor="middle" font-size="12.5">agent</text>
         <text x="174" y="33" text-anchor="middle" font-size="11">GET /receipt/…</text>
         <text x="176" y="78" text-anchor="middle" font-size="11">402 accepts[2]</text>
-        <text x="174" y="121" text-anchor="middle" font-size="11">+ X-PAYMENT</text>
+        <text x="174" y="121" text-anchor="middle" font-size="11">+ PAYMENT-SIGNATURE</text>
         <rect x="248" y="104" width="106" height="48" rx="8" fill="none" stroke="currentColor" stroke-width="1.5" opacity=".55"/>
-        <text x="301" y="126" text-anchor="middle" font-size="11.5">verify+settle</text>
-        <text x="301" y="142" text-anchor="middle" font-size="11.5">then resolve</text>
+        <text x="301" y="126" text-anchor="middle" font-size="11.5">verify, resolve</text>
+        <text x="301" y="142" text-anchor="middle" font-size="11.5">settle on 200</text>
         <text x="510" y="115" text-anchor="middle" font-size="10.5" opacity=".8">Base RPC</text>
         <text x="510" y="145" text-anchor="middle" font-size="10.5" opacity=".8">Solana RPC</text>
         <rect x="660" y="110" width="54" height="36" rx="8" fill="none" stroke="currentColor" stroke-width="1.5" opacity=".55"/>
@@ -205,10 +205,10 @@ toCsv(ledger.list({ since: "2026-08-01" }));</code></pre>
       </g>
     </svg>
   </div>
-  <p>Pleasingly circular: the <code>transaction</code> in your <code>X-PAYMENT-RESPONSE</code> is exactly what you would feed back into <code>GET /receipt/:tx</code>.</p>
+  <p>Pleasingly circular: the <code>transaction</code> and CAIP-2 <code>network</code> in your <code>PAYMENT-RESPONSE</code> are exactly what you would feed back into <code>GET /receipt/:tx?network=</code>. The service speaks x402 v2, and a lookup that ends in 404 or 502 is not charged: the payment settles only on a 200.</p>
 
   <h2>No keys, no fixtures</h2>
-  <p>Every receipt comes from a live chain read through <strong>public, keyless RPC</strong> — Base via viem, Solana via <code>api.mainnet-beta.solana.com</code>. Set <code>BASE_RPC_URL</code> / <code>SOLANA_RPC_URL</code> to a dedicated provider before you depend on it; the public endpoints are rate-limited.</p>
+  <p>Every receipt comes from a live chain read through <strong>public, keyless RPC</strong> — Base via viem, Solana via <code>api.devnet.solana.com</code> or <code>api.mainnet-beta.solana.com</code> (the Solana rail's cluster unless <code>?network=</code> says otherwise). Set <code>BASE_RPC_URL</code> / <code>SOLANA_RPC_URL</code> to a dedicated provider before you depend on it; the public endpoints are rate-limited.</p>
 
   <h2>Docs</h2>
   <div class="cards">

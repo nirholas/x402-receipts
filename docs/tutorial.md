@@ -25,12 +25,13 @@ npm run dev
 x402-receipts on http://localhost:4033
 
 Payment rails (client picks one):
-  evm     base-sepolia   USDC → 0x40252CFDF8B20Ed757D61ff157719F33Ec332402
-  solana  solana         USDC → WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW
+  evm     eip155:84532                             USDC → 0x40252CFDF8B20Ed757D61ff157719F33Ec332402
+  solana  solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1  USDC → WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW
+  facilitator: https://x402.org/facilitator
 
 Chain resolvers (keyless public RPC by default):
   base    viem public endpoint
-  solana  https://api.mainnet-beta.solana.com
+  solana  https://api.devnet.solana.com
 
 Ledger: data/receipts.json (0 receipts)
 
@@ -44,7 +45,7 @@ Two separate things live in that banner, and it's worth keeping them apart:
 - **Payment rails** — how you pay *this service*.
 - **Chain resolvers** — which chains it *reads* to build a receipt.
 
-They're independent. You can pay on base-sepolia to resolve a Solana mainnet signature.
+They're independent. You can pay on Base Sepolia to resolve a Solana mainnet signature (pass `?network=solana`; without it a Solana lookup reads the Solana rail's own cluster, Devnet by default).
 
 ## 3. Look before you pay
 
@@ -68,14 +69,16 @@ curl -s "localhost:4033/receipt/0x33b7dd081487769518a62d6da79f1e9f2872c02253b098
 
 ```jsonc
 [
-  { "scheme": "exact", "network": "base-sepolia", "maxAmountRequired": "1000",
-    "payTo": "0x40252CFDF8B20Ed757D61ff157719F33Ec332402",
-    "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e", "…": "…" },
-  { "scheme": "exact", "network": "solana", "maxAmountRequired": "1000",
-    "payTo": "WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW",
-    "asset": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", "…": "…" }
+  { "scheme": "exact", "network": "eip155:84532", "amount": "1000",
+    "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+    "payTo": "0x40252CFDF8B20Ed757D61ff157719F33Ec332402", "…": "…" },
+  { "scheme": "exact", "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1", "amount": "1000",
+    "asset": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+    "payTo": "WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW", "…": "…" }
 ]
 ```
+
+The same object arrives base64-encoded in the `PAYMENT-REQUIRED` header (x402 v2). Networks are CAIP-2 ids: Base Sepolia and Solana Devnet by default.
 
 `1000` atomic units = $0.001.
 
@@ -122,7 +125,7 @@ The chain knows an address received 0.01 USDC. It does not know that was your `/
 
 ```bash
 curl -s "localhost:4033/receipt/0x33b7…?resource=https%3A%2F%2Fapi.example.com%2Freport&category=data&label=run-8812" \
-  -H "X-PAYMENT: $X_PAYMENT" | jq .receipt.payload.metadata
+  -H "PAYMENT-SIGNATURE: $X_PAYMENT" | jq .receipt.payload.metadata
 # { "resource": "https://api.example.com/report", "merchant": "api.example.com",
 #   "category": "data", "label": "run-8812" }
 ```
@@ -138,7 +141,7 @@ curl -s -X POST localhost:4033/annotate/0x33b7… \
 ## 7. Buy the book
 
 ```bash
-curl -s "localhost:4033/export?since=2026-08-01" -H "X-PAYMENT: $X_PAYMENT" | jq '{summary: .export.payload.summary, csvHead: (.csv | split("\r\n")[0:2])}'
+curl -s "localhost:4033/export?since=2026-08-01" -H "PAYMENT-SIGNATURE: $X_PAYMENT" | jq '{summary: .export.payload.summary, csvHead: (.csv | split("\r\n")[0:2])}'
 ```
 
 ```jsonc
@@ -166,7 +169,7 @@ Exports and receipts are HMAC-signed over canonical JSON:
 
 ```bash
 curl -s -X POST localhost:4033/verify -H 'content-type: application/json' \
-  -d "$(curl -s localhost:4033/export -H "X-PAYMENT: $X_PAYMENT" | jq -c .export)"
+  -d "$(curl -s localhost:4033/export -H "PAYMENT-SIGNATURE: $X_PAYMENT" | jq -c .export)"
 # { "valid": true }
 ```
 
@@ -180,7 +183,7 @@ import { resolveTransaction, ReceiptLedger, toCsv } from "x402-receipts";
 const ledger = new ReceiptLedger({ file: "data/receipts.json" });
 
 // After every paid call your agent makes:
-const receipt = decodeXPaymentResponse(res.headers.get("x-payment-response")!);
+const receipt = decodePaymentResponseHeader(res.headers.get("PAYMENT-RESPONSE")!);
 const resolved = await resolveTransaction(receipt.transaction);
 ledger.record(resolved, { resource: url, category: "data", label: runId });
 
@@ -193,11 +196,7 @@ await fs.writeFile("august.csv", toCsv(ledger.list({ since: "2026-08-01", until:
 ## 10. Going to production
 
 ```bash
-NETWORK=base
-SOLANA_NETWORK=mainnet-beta
-SOLANA_FEE_PAYER=CjNFTjvBhbJJd2B5ePPMHRLx1ELZpa8dwQgGL727eKww   # PayAI's mainnet sponsor; re-read https://facilitator.payai.network/supported
-FACILITATOR_URL=https://facilitator.payai.network
-SOLANA_FACILITATOR_URL=https://facilitator.payai.network
+NETWORK=base          # Solana follows: mainnet. Facilitator defaults to https://facilitator.payai.network
 BASE_RPC_URL=https://base-mainnet.g.alchemy.com/v2/YOUR_KEY
 SOLANA_RPC_URL=https://mainnet.helius-rpc.com/?api-key=YOUR_KEY
 PAY_TO_ADDRESS=0xYourRealWallet

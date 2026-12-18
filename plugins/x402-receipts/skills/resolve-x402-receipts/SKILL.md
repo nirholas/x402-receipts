@@ -19,13 +19,13 @@ cd x402-receipts && npm install
 npm run dev        # tsx src/server.ts, listens on :4033 (PORT overrides)
 ```
 
-Environment (see `.env.example`): `BASE_RPC_URL` (default public Base RPC), `SOLANA_RPC_URL` (default `https://api.mainnet-beta.solana.com`; public endpoints are rate limited), `LEDGER_FILE` (default `data/receipts.json`), `ADMIN_KEY` (guards `/annotate`, change the example value), `SIGNING_SECRET` (HMAC key, set your own or exports are forgeable). Payment settings: `PAY_TO_ADDRESS` (Base receive address), `SOLANA_PAY_TO_ADDRESS`, `NETWORK` (`base-sepolia` default, or `base`), `SOLANA_NETWORK`, `FACILITATOR_URL`, `PUBLIC_BASE_URL`. Set your own pay-to addresses to be paid yourself. `npm run build` then `npm start` runs the compiled server.
+Environment (see `.env.example`): `BASE_RPC_URL` (default public Base RPC), `SOLANA_RPC_URL` (default: the public endpoint of the Solana rail's cluster, Devnet unless `NETWORK=base`; public endpoints are rate limited), `LEDGER_FILE` (default `data/receipts.json`), `ADMIN_KEY` (guards `/annotate`, change the example value), `SIGNING_SECRET` (HMAC key, set your own or exports are forgeable). Payment settings: `PAY_TO_ADDRESS` (Base receive address), `SOLANA_PAY_TO_ADDRESS`, `NETWORK` (`base-sepolia` default, or `base`; Solana follows it: Devnet or mainnet), `SOLANA_NETWORK`, `FACILITATOR_URL` (one facilitator for both rails), `PUBLIC_BASE_URL`. Set your own pay-to addresses to be paid yourself. `npm run build` then `npm start` runs the compiled server.
 
 ## Routes
 
 | Route | Price | Params |
 |---|---|---|
-| `GET /receipt/:tx` | $0.001 | optional `network` (`base`, `base-sepolia`, `solana`, `solana-devnet`), `resource`, `merchant`, `label`, `category` |
+| `GET /receipt/:tx` | $0.001 | optional `network` (`base`, `base-sepolia`, `solana`, `solana-devnet`, or a CAIP-2 id such as `eip155:84532`), `resource`, `merchant`, `label`, `category` |
 | `GET /export` | $0.01 | optional filters `rail`, `network`, `payer`, `payee`, `merchant`, `category`, `since` (inclusive ISO), `until` (exclusive ISO); returns CSV and JSON together |
 | `POST /annotate/:tx` | free, `X-Admin-Key` header | merge `resource`, `merchant`, `label`, `category` into a resolved record; 404 until `/receipt/:tx` has resolved it |
 | `GET /summary` | free | totals only, accepts `rail`, `merchant`, `since`, `until`; use it to decide whether the export is worth buying |
@@ -34,9 +34,9 @@ Environment (see `.env.example`): `BASE_RPC_URL` (default public Base RPC), `SOL
 
 ## Paying
 
-An unpaid request to a paid route returns 402 with an `accepts` array listing both rails (USDC on Base or Solana). Sign the entry your wallet supports and retry with the base64 `X-PAYMENT` header. The settlement receipt is in the `X-PAYMENT-RESPONSE` header. The reference client is `examples/agent-client.ts` (`npm run client`), which uses `x402-fetch` with `PRIVATE_KEY` for a Base Sepolia wallet and `BASE_URL` (default `http://localhost:4033`).
+An unpaid request to a paid route returns 402 with an x402 v2 challenge in the `PAYMENT-REQUIRED` header (and the body): an `accepts` array listing both rails (USDC on Base or Solana, CAIP-2 networks). Sign the entry your wallet supports and retry with the base64 `PAYMENT-SIGNATURE` header. The payment settles only if the route answers below 400, so a 404 or 502 lookup is not charged. The settlement receipt is in the `PAYMENT-RESPONSE` header. The reference client is `examples/agent-client.ts` (`npm run client`), which uses `@x402/fetch` with `PRIVATE_KEY` for a Base Sepolia wallet and `BASE_URL` (default `http://localhost:4033`).
 
-The rail you pay on and the chain a receipt is looked up on are independent. On Solana the fee payer is the facilitator's sponsor, so read `payer`, not the submitter. `totalUsd` sums successful USDC legs only.
+The rail you pay on and the chain a receipt is looked up on are independent. On Solana the fee payer is the facilitator's, so read `payer`, not the submitter. `totalUsd` sums successful USDC legs only.
 
 ## Example
 

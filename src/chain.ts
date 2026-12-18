@@ -14,6 +14,7 @@
  * Point `BASE_RPC_URL` / `SOLANA_RPC_URL` at a dedicated provider before you
  * depend on this for anything: the public endpoints are rate-limited.
  */
+import { BASE_MAINNET, BASE_SEPOLIA, SOLANA_DEVNET, SOLANA_MAINNET, isTestnet, toCaip2 } from "./x402.js";
 
 /** Known stablecoin contracts/mints, so amounts can be reported in human units. */
 export const KNOWN_ASSETS: Record<string, { symbol: string; decimals: number; network: string }> = {
@@ -104,12 +105,61 @@ export function detectRail(identifier: string): Rail {
   throw new UnrecognizedIdentifierError(identifier);
 }
 
-/** The four networks a lookup can be pinned to with `?network=`. */
+/**
+ * The four networks a lookup can be pinned to with `?network=`. Their CAIP-2 ids
+ * (what an x402 v2 `PAYMENT-RESPONSE` reports, e.g. `eip155:84532`) are accepted
+ * too, see {@link lookupNetwork}.
+ */
 export const LOOKUP_NETWORKS = ["base", "base-sepolia", "solana", "solana-devnet"] as const;
+export type LookupNetwork = (typeof LOOKUP_NETWORKS)[number];
+
+const NAME_BY_CAIP2: Record<string, LookupNetwork> = {
+  [BASE_MAINNET]: "base",
+  [BASE_SEPOLIA]: "base-sepolia",
+  [SOLANA_MAINNET]: "solana",
+  [SOLANA_DEVNET]: "solana-devnet",
+};
+
+/** A network name or CAIP-2 id → one of {@link LOOKUP_NETWORKS}, or undefined. */
+export function lookupNetwork(network: string): LookupNetwork | undefined {
+  if ((LOOKUP_NETWORKS as readonly string[]).includes(network)) return network as LookupNetwork;
+  try {
+    return NAME_BY_CAIP2[toCaip2(network)];
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The networks a lookup reads when none is given: the ones this server's
+ * paywall accepts (`NETWORK`, and `SOLANA_NETWORK`, which follows it when unset:
+ * Solana Devnet next to Base Sepolia, Solana mainnet next to Base).
+ */
+export function defaultLookupNetworks(): { evm: "base" | "base-sepolia"; solana: "solana" | "solana-devnet" } {
+  let evm: string = BASE_SEPOLIA;
+  try {
+    evm = toCaip2(process.env.NETWORK?.trim() || "base-sepolia");
+  } catch {
+    // fall through to Base Sepolia
+  }
+  let solana: string = isTestnet(evm) ? SOLANA_DEVNET : SOLANA_MAINNET;
+  try {
+    if (process.env.SOLANA_NETWORK?.trim()) solana = toCaip2(process.env.SOLANA_NETWORK.trim());
+  } catch {
+    // keep the default that follows NETWORK
+  }
+  return {
+    evm: NAME_BY_CAIP2[evm] === "base" ? "base" : "base-sepolia",
+    solana: NAME_BY_CAIP2[solana] === "solana" ? "solana" : "solana-devnet",
+  };
+}
 
 export class InvalidNetworkError extends Error {
   constructor(public readonly network: string) {
-    super(`Unknown network "${network}". Expected one of: ${LOOKUP_NETWORKS.join(", ")}.`);
+    super(
+      `Unknown network "${network}". Expected one of: ${LOOKUP_NETWORKS.join(", ")}, ` +
+        `or its CAIP-2 id (${Object.keys(NAME_BY_CAIP2).join(", ")}).`,
+    );
     this.name = "InvalidNetworkError";
   }
 }
@@ -117,22 +167,25 @@ export class InvalidNetworkError extends Error {
 /**
  * Cheap, offline check that a lookup can possibly succeed: the identifier has
  * the shape of a Base hash or a Solana signature, the optional network is one of
- * {@link LOOKUP_NETWORKS}, and the two agree. The server runs this BEFORE the
- * x402 paywall so a malformed request is answered 400 without taking payment.
+ * {@link LOOKUP_NETWORKS} (or its CAIP-2 id), and the two agree. The server runs
+ * this BEFORE the x402 paywall so a malformed request is answered 400 without
+ * taking payment.
  */
 export function validateLookup(identifier: string, network?: string): void {
-  if (network !== undefined && !(LOOKUP_NETWORKS as readonly string[]).includes(network)) {
-    throw new InvalidNetworkError(network);
-  }
+  const name = network === undefined ? undefined : lookupNetwork(network);
+  if (network !== undefined && !name) throw new InvalidNetworkError(network);
   const rail = detectRail(identifier);
-  if (network !== undefined) {
-    const wanted: Rail = network.startsWith("solana") ? "solana" : "evm";
+  if (name !== undefined) {
+    const wanted: Rail = name.startsWith("solana") ? "solana" : "evm";
     if (wanted !== rail) throw new UnrecognizedIdentifierError(identifier);
   }
 }
 
 export interface ResolveOptions {
-  /** Force a network instead of using the configured default for the rail. */
+  /**
+   * Force a network (a {@link LOOKUP_NETWORKS} name or its CAIP-2 id) instead of
+   * the default for the rail, which is the network this server's paywall accepts.
+   */
   network?: string;
   baseRpcUrl?: string;
   solanaRpcUrl?: string;
@@ -148,8 +201,9 @@ export async function resolveTransaction(identifier: string, options: ResolveOpt
 // ── EVM ─────────────────────────────────────────────────────────────────────
 
 function evmNetwork(options: ResolveOptions): "base" | "base-sepolia" {
-  if (options.network === "base" || options.network === "base-sepolia") return options.network;
-  return process.env.NETWORK === "base" ? "base" : "base-sepolia";
+  const forced = options.network ? lookupNetwork(options.network) : undefined;
+  if (forced === "base" || forced === "base-sepolia") return forced;
+  return defaultLookupNetworks().evm;
 }
 
 async function resolveEvm(hash: string, options: ResolveOptions): Promise<ChainReceipt> {
@@ -205,8 +259,9 @@ async function resolveEvm(hash: string, options: ResolveOptions): Promise<ChainR
 // ── Solana ──────────────────────────────────────────────────────────────────
 
 function solanaNetwork(options: ResolveOptions): "solana" | "solana-devnet" {
-  if (options.network === "solana" || options.network === "solana-devnet") return options.network;
-  return process.env.SOLANA_NETWORK === "devnet" ? "solana-devnet" : "solana";
+  const forced = options.network ? lookupNetwork(options.network) : undefined;
+  if (forced === "solana" || forced === "solana-devnet") return forced;
+  return defaultLookupNetworks().solana;
 }
 
 interface ParsedTokenBalance {

@@ -2,7 +2,7 @@
 
 > x402-receipts is a TypeScript Express service that resolves a Base transaction hash or a Solana transaction signature into an HMAC-signed receipt and exports the ledger of resolved receipts as CSV and JSON, paid per call in USDC over x402.
 
-GET /receipt/:tx costs $0.001 and GET /export costs $0.01. Chain reads use public keyless RPC. The default Base network is base-sepolia; the default Solana network is mainnet but its default fee payer is a devnet sponsor, so the Solana rail needs SOLANA_FEE_PAYER (or SOLANA_NETWORK=devnet) to settle. Apache-2.0.
+GET /receipt/:tx costs $0.001 and GET /export costs $0.01. Chain reads use public keyless RPC. It speaks x402 v2. Both rails default to testnets (Base Sepolia and Solana Devnet, NETWORK=base for mainnet) and settle through one facilitator, only after the lookup answered 200, so a 404 or 502 is not charged. Apache-2.0.
 
 ## Docs
 

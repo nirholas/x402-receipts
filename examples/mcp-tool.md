@@ -5,7 +5,7 @@ Gives a model three things: resolve one payment, export the book, and — free �
 ## Install
 
 ```bash
-npm install @modelcontextprotocol/sdk x402-fetch viem zod
+npm install @modelcontextprotocol/sdk @x402/fetch @x402/evm @x402/core viem zod
 ```
 
 ## The server
@@ -15,14 +15,21 @@ npm install @modelcontextprotocol/sdk x402-fetch viem zod
 ```ts
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { wrapFetchWithPayment, decodeXPaymentResponse } from "x402-fetch";
+import { decodePaymentResponseHeader } from "@x402/core/http";
+import { ExactEvmScheme } from "@x402/evm/exact/client";
+import { wrapFetchWithPayment, x402Client } from "@x402/fetch";
 import { privateKeyToAccount } from "viem/accounts";
 import { z } from "zod";
 
 const BASE_URL = process.env.RECEIPTS_URL ?? "http://localhost:4033";
 
 const account = privateKeyToAccount(process.env.PRIVATE_KEY as `0x${string}`);
-const pay = wrapFetchWithPayment(fetch, account, 100_000n);   // ≤ $0.10 per call
+const client = new x402Client().register("eip155:*", new ExactEvmScheme(account));
+// ≤ $0.10 per call: checked against the requirement before anything is signed.
+client.onBeforePaymentCreation(async ({ selectedRequirements }) => {
+  if (BigInt(selectedRequirements.amount) > 100_000n) return { abort: true, reason: "over $0.10 per call" };
+});
+const pay = wrapFetchWithPayment(fetch, client);
 
 const server = new McpServer({ name: "x402-receipts", version: "0.1.0" });
 
@@ -50,7 +57,7 @@ server.tool(
     "The identifier's shape picks the chain — do not guess a network unless the user names one.",
   {
     transaction: z.string().describe("0x-prefixed 32-byte hash (Base) or base58 signature (Solana)"),
-    network: z.enum(["base", "base-sepolia", "solana", "solana-devnet"]).optional(),
+    network: z.string().optional().describe("base | base-sepolia | solana | solana-devnet, or the CAIP-2 id from a PAYMENT-RESPONSE"),
     resource: z.string().optional().describe("The URL this payment bought"),
     category: z.string().optional().describe("Accounting category, e.g. data, compute, booking"),
     label: z.string().optional().describe("Which agent/run this belongs to"),
@@ -59,12 +66,12 @@ server.tool(
     const qs = new URLSearchParams(clean(rest)).toString();
     const res = await pay(`${BASE_URL}/receipt/${encodeURIComponent(transaction)}?${qs}`);
     const body = await res.text();
-    const receiptHeader = res.headers.get("x-payment-response");
+    const receiptHeader = res.headers.get("PAYMENT-RESPONSE");
     return {
       content: [
         { type: "text", text: body },
         ...(receiptHeader
-          ? [{ type: "text" as const, text: `paid: ${JSON.stringify(decodeXPaymentResponse(receiptHeader))}` }]
+          ? [{ type: "text" as const, text: `paid: ${JSON.stringify(decodePaymentResponseHeader(receiptHeader))}` }]
           : []),
       ],
       isError: !res.ok,
@@ -130,8 +137,11 @@ The real win isn't a model calling these by hand — it's wiring `resolve_receip
 
 ```ts
 const res = await payFetch(url);
-const settlement = decodeXPaymentResponse(res.headers.get("x-payment-response")!);
-await pay(`${BASE_URL}/receipt/${settlement.transaction}?resource=${encodeURIComponent(url)}&label=${runId}`);
+const settlement = decodePaymentResponseHeader(res.headers.get("PAYMENT-RESPONSE")!);
+await pay(
+  `${BASE_URL}/receipt/${settlement.transaction}?network=${encodeURIComponent(settlement.network)}` +
+    `&resource=${encodeURIComponent(url)}&label=${runId}`,
+);
 ```
 
 One extra call per purchase, and the ledger builds itself with context the chain never sees.

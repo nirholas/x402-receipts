@@ -19,7 +19,7 @@ Resolve one transaction. **The identifier's shape picks the chain**: `0x` + 64 h
 
 | param | meaning |
 |---|---|
-| `network` | `base` \| `base-sepolia` \| `solana` \| `solana-devnet`. Overrides shape detection. |
+| `network` | `base` \| `base-sepolia` \| `solana` \| `solana-devnet`, or the CAIP-2 id (`eip155:84532`, `solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1`, …) a `PAYMENT-RESPONSE` reports. Overrides shape detection. |
 | `resource` | The x402 resource this payment bought |
 | `merchant` | Merchant host. Derived from `resource` when omitted. |
 | `label` | Free-form: which agent, which run |
@@ -45,13 +45,13 @@ Resolve one transaction. **The identifier's shape picks the chain**: `0x` + 64 h
     },
     "signature": "7c1a…", "algorithm": "HMAC-SHA256"
   },
-  "paidWith": { "rail": "evm", "network": "base-sepolia", "transaction": "0x…", "payer": "0x9a…" }
+  "paidWith": { "rail": "evm", "network": "eip155:84532", "transaction": null, "payer": "0x9a…" }
 }
 ```
 
 `payer` / `payee` / `amount` are the **primary leg**: the largest recognised-token transfer. `transfers` carries everything, which is what you want for routed or multi-hop payments.
 
-Errors: **400** `UNRECOGNIZED_IDENTIFIER` (not a hash or a signature, or it does not match `?network=`) and **400** `INVALID_NETWORK` (both answered before the paywall, so nothing is charged), **404** `TRANSACTION_NOT_FOUND` (unconfirmed, wrong network, or past the RPC's history window), **502** `RPC_ERROR`.
+Errors: **400** `UNRECOGNIZED_IDENTIFIER` (not a hash or a signature, or it does not match `?network=`) and **400** `INVALID_NETWORK` (both answered before the paywall, so nothing is charged), **404** `TRANSACTION_NOT_FOUND` (unconfirmed, wrong network, or past the RPC's history window), **502** `RPC_ERROR`. The payment settles only when the lookup answers 200, so the 404 and 502 are not charged either.
 
 ### `GET /export` — $0.01
 
